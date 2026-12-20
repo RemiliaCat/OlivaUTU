@@ -1,148 +1,106 @@
-import OlivOS
-from dataclasses import dataclass, field
+"""兼容 0.0.4 的词条与投稿。匹配时只访问内存，词条更新后重建索引。"""
 
-OlivOS_DB = OlivOS.userModule.UserConfDB.DataBaseAPI
+import hashlib
 
-def _gen_list():
-    return []
-
-@dataclass
-class DataUnit:
-    key_hash: str = ''
-    author: list[str] = field(default_factory=_gen_list)
-    keyword: str = ''
-    reply: list[str] = field(default_factory=_gen_list)
-    match_type: str = ''
-
-@dataclass
-class CacheUnit:
-    sbm_uuid: str = ''
-    author: str = ''
-    keyword: str = ''
-    reply: list[str] = field(default_factory=_gen_list)
-    match_type: str = ''
-
-class DB:
-    '''
-    数据库类
-    使用了@rainboat的userConfDB模块，主要使用该模块提供的更低级接口
-    '''
-
-    def __init__(self):
-        self.db: OlivOS_DB = None
-        self.namespace: str = None
-
-    def bind(self, database: OlivOS_DB, namespace: str = 'OlivaUTU') -> None:
-        '''绑定userConfDB的database'''
-        self.db = database
-        self.namespace = namespace
-
-    def set_data_from_DataUnit(self, unit: DataUnit):
-        '''通过传入DataUnit来存储数据，通过key_hash区分每一个DataUnit，自动填写了namespace'''
-        key_hash = unit.key_hash
-        author = unit.author
-        keyword = unit.keyword
-        reply = unit.reply
-        match_type = unit.match_type
-        self.db.set_config(namespace=self.namespace, key='key_hash', value=key_hash, basic_hashed=key_hash, pkl=False)
-        self.db.set_config(namespace=self.namespace, key='author', value=author, basic_hashed=key_hash, pkl=True)
-        self.db.set_config(namespace=self.namespace, key='keyword', value=keyword, basic_hashed=key_hash, pkl=False)
-        self.db.set_config(namespace=self.namespace, key='reply', value=reply, basic_hashed=key_hash, pkl=True)
-        self.db.set_config(namespace=self.namespace, key='match_type', value=match_type, basic_hashed=key_hash, pkl=False)
-
-    def set_data_from_CacheUnit(self, unit: CacheUnit):
-        '''通过传入CacheUnit来传入数据，通过sbm_uuid区分每一个CacheUnit，自动填写了namespace'''
-        sbm_uuid = unit.sbm_uuid
-        author = unit.author
-        keyword = unit.keyword
-        reply = unit.reply
-        match_type = unit.match_type
-        self.db.set_config(namespace=self.namespace, key='key_hash', value=sbm_uuid, basic_hashed=sbm_uuid, pkl=False)
-        self.db.set_config(namespace=self.namespace, key='author', value=author, basic_hashed=sbm_uuid, pkl=True)
-        self.db.set_config(namespace=self.namespace, key='keyword', value=keyword, basic_hashed=sbm_uuid, pkl=False)
-        self.db.set_config(namespace=self.namespace, key='reply', value=reply, basic_hashed=sbm_uuid, pkl=True)
-        self.db.set_config(namespace=self.namespace, key='match_type', value=match_type, basic_hashed=sbm_uuid, pkl=False)
-
-    def get_data_as_DataUnit(self, key_hash):
-        pass
-
-    def get_data_as_CacheUnit(self, sbm_uuid):
-        pass
-
-    def get_data(self, key: str, hash: 'str|None' = None, default_value: any = None, pkl: bool = True) -> any:
-        '''对低级接口get_config()的封装，自动填写了namespace'''
-        return self.db.get_config(namespace=self.namespace, key=key, basic_hashed=hash, default_value=default_value, pkl=pkl)
-    
-    def set_data(self, key: str, value: 'any', hash: 'str|None' = None, pkl: bool = True) -> bool:
-        '''对低级接口set_config()的封装，自动填写了namespace'''
-        return self.db.set_config(self.namespace, key=key,  value=value, basic_hashed=hash, pkl=pkl)
-
-def create_data_unit(author: 'list[str]|None' = None, keyword: str = '', reply: 'str|list[str]' = None, match_type: str = 'full') -> dict:
-    '''data_unit数据结构的工厂创建方法'''
-    if author is None:
-        author = []
-    if reply is None:
-        reply = []
-    elif isinstance(reply, str):
-        reply = [reply]
-    return {
-        'author': author,
-        'keyword': keyword,
-        'reply': reply,
-        'match_type': match_type
-    }
-
-def create_data_union(data_units: 'dict|None' = None) -> dict: 
-    '''data_union数据结构的工厂创建方法'''
-    if data_units is None:
-        data_units = {}
-    return {
-        'data': data_units
-            # 'key_hash': {
-            #     DATA_UNIT
-            # },
-            # more to add...
-    }
-
-def create_cache_unit(author: str = '', keyword: str = '', reply: 'str|list[str]' = None, match_type: str = 'full') -> dict:
-    '''cache_unit数据结构的工厂创建方法'''
-    if reply is None:
-        reply = []
-    elif isinstance(reply, str):
-        reply = [reply]
-    return {
-        'author': author,
-        'keyword': keyword,
-        'reply': reply,
-        'match_type': match_type
-    }
+GROUP, PRIVATE = 1, 2
 
 
-def create_cache_union(cache_units: dict = None) -> dict:
-    '''cache_union数据结构的工厂创建方法'''
-    if cache_units is None:
-        cache_units = {}
-    return {
-        'data': cache_units
-            # 'sbm_uuid': {
-            #     CACHE_UNIT
-            # },
-            # more to add...
-    }
+def key_hash(keyword):
+    # 旧版 /getHash 与 custom.json 的公开标识符。
+    return hashlib.md5(keyword.encode("utf-8")).hexdigest()
 
-def get_data_from_cache(cache_unit, data_unit = None) -> dict:
-    '''将cache_unit转换为data_unit'''
-    reply = cache_unit.get('reply')
-    if isinstance(reply, str):
-        reply = [reply]
-    elif reply is None:
-        reply = []
-    tmp_data_unit = data_unit
-    if data_unit is None:
-        tmp_data_unit = create_data_unit()
-    tmp_data_unit['match_type'] = cache_unit.get('match_type')
-    if cache_unit.get('author') not in tmp_data_unit['author']:
-        tmp_data_unit['author'].append(cache_unit.get('author'))
-    tmp_data_unit['keyword'] = cache_unit.get('keyword')
-    tmp_data_unit['reply'].extend(cache_unit.get('reply'))
-    return tmp_data_unit
+
+def normalize(unit, pending):
+    if (
+        not isinstance(unit, dict)
+        or not isinstance(unit.get("keyword"), str)
+        or not unit["keyword"].strip()
+    ):
+        raise ValueError("缺少关键词")
+    replies = unit.get("reply")
+    if isinstance(replies, str):
+        replies = [replies]
+    if (
+        not isinstance(replies, list)
+        or not replies
+        or not all(isinstance(r, str) and r.strip() for r in replies)
+    ):
+        raise ValueError("无效的回复列表")
+    author = unit.get("author", [])
+    if pending:
+        if type(author) not in (str, int):
+            raise ValueError("投稿缺少作者")
+        author = str(author)
+    else:
+        if not isinstance(author, list):
+            author = [author]
+        author = [str(a) for a in author]
+    mode = unit.get("match_type", "full")
+    if mode == "perfix":
+        mode = "prefix"
+    place = unit.get("match_place", GROUP | PRIVATE)
+    priority = unit.get("priority", 0)
+    if mode not in ("full", "contain", "prefix"):
+        raise ValueError("无效的匹配方式")
+    if type(priority) is not int or type(place) is not int or place not in (1, 2, 3):
+        raise ValueError("无效的 priority 或 match_place")
+    return dict(
+        unit, author=author, reply=replies, match_type=mode, match_place=place, priority=priority
+    )
+
+
+class ModeConflict(ValueError):
+    pass
+
+
+def merge(old, submission):
+    if old and (
+        old["match_type"] != submission["match_type"] or old["keyword"] != submission["keyword"]
+    ):
+        raise ModeConflict()
+    unit = old or dict(submission, author=[], reply=[])
+    authors = list(unit["author"])
+    if submission["author"] not in authors:
+        authors.append(submission["author"])
+    # 保留旧词条的优先级和触发范围，以及原有重复回复的抽样权重。
+    replies = list(unit["reply"])
+    for reply in submission["reply"]:
+        if reply not in replies:
+            replies.append(reply)
+    return dict(unit, author=authors, reply=replies)
+
+
+def rank(unit):
+    # 优先级小的先匹配。同优先级下，完整 > 前缀 > 包含，再优先较长的关键词。
+    return (
+        unit["priority"],
+        ("full", "prefix", "contain").index(unit["match_type"]),
+        -len(unit["keyword"]),
+        unit["keyword"],
+    )
+
+
+class Index:
+    def __init__(self, entries):
+        self.exact = {}
+        partial = []
+        for unit in entries.values():
+            if unit["match_type"] == "full":
+                self.exact[unit["keyword"]] = unit
+            else:
+                partial.append(unit)
+        self.partial = sorted(partial, key=rank)
+
+    def match(self, message, place):
+        exact = self.exact.get(message)
+        if exact and not exact["match_place"] & place:
+            exact = None
+        for unit in self.partial:
+            if exact and unit["priority"] >= exact["priority"]:
+                break
+            if not unit["match_place"] & place:
+                continue
+            key = unit["keyword"]
+            if message.startswith(key) or (unit["match_type"] == "contain" and key in message):
+                return unit
+        return exact
